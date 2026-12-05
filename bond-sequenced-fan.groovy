@@ -12,9 +12,10 @@
  *    Light on         -> tap Dim Up (turns the light on at its last brightness)
  *    Light off        -> tap Dim Up, then Light toggle
  *    Dim up / down    -> tap the button once, or hold it for N seconds
- *    Light level %    -> hold Dim Up/Down for a time proportional to the change
- *                        (brightness is an estimate: the fan never reports it;
- *                        going to 100% or 1% runs to the end and resets it)
+ *    Light level %    -> hold Dim Up/Down for a whole number of brightness steps
+ *                        (the light dims in steps: first ~0.3 s after the press,
+ *                        then one every ~1.3 s while held). The position is an
+ *                        estimate; 100% or 1% runs to the end and resets it.
  *                        (fans without Dim Up: Light toggle, sent only when the
  *                        tracked state differs; use "Fix light state" if someone
  *                        used the wall remote)
@@ -69,7 +70,8 @@ metadata {
         input "speedCount", "number", title: "Number of fan speeds (blank = bridge setting, or what Bond reports)", range: "1..10"
         input "defaultOnSpeed", "number", title: "Speed for a plain 'on' before any speed was used", defaultValue: 1
         input "reliableLight", "bool", title: "Reliable light on/off using a Dim Up tap (only on remotes with Dim Up)", defaultValue: true
-        input "dimRangeSeconds", "number", title: "Seconds of Dim Up/Down from dimmest to brightest (used to estimate brightness)", defaultValue: 8, range: "2..30"
+        input "dimSteps", "number", title: "Brightness steps from dimmest to brightest", defaultValue: 8, range: "1..30"
+        input "dimStepSeconds", "decimal", title: "Seconds per brightness step while Dim Up/Down is held", defaultValue: 1.3, range: "0.3..5"
         input "syncMinutes", "enum", title: "Read Bond's state every (blank = bridge setting, or 1 minute)",
               options: ["0": "Never", "1": "1 minute", "5": "5 minutes", "15": "15 minutes"]
         input "logEnable", "bool", title: "Debug logging", defaultValue: true
@@ -202,30 +204,31 @@ private void dimCommand(String which, seconds) {
     BigDecimal s = seconds ? (seconds as BigDecimal) : 0
     if (!dim(which, (s * 1000) as int)) return
     if (dimmable()) {
-        int d = s ? (Math.round(s * 100000.0d / rangeMs()) as int) : 3   // a tap is a small step
-        setLevelAttr(lvl() + (which == "dimUp" ? d : -d))
+        int n = stepsForHold((s * 1000) as long)                       // a tap moves 0 steps
+        setStep(curStep() + (which == "dimUp" ? n : -n))
     }
     if (which == "dimUp") { setLightAttr(true, "dimmed up"); pushBondState() }
 }
 
-// Set an estimated brightness: make sure the light is on, then hold Dim Up/Down for a
-// time proportional to the change. 100 % and 1 % run past the end, which resets the estimate.
+// Set brightness: make sure the light is on, then hold Dim Up/Down for the number of
+// steps between the estimated position and the target, releasing mid-step.
+// The brightest and dimmest settings run past the end, which resets the estimate.
 def setLightLevel(level) {
     int target = Math.max(0, Math.min(100, (level ?: 0) as int))
     if (target == 0) { lightOff(); return }
     if (!dimmable()) { lightOn(); return }
     if (!dim("dimUp", 0)) return                              // on, at its last brightness
-    int cur = lvl()
-    if (target >= 98) {
-        dim("dimUp", rangeMs() + 1000); target = 100
-    } else if (target <= 2) {
-        dim("dimDown", rangeMs() + 1000); target = 1
-    } else {
-        int ms = Math.round(Math.abs(target - cur) * rangeMs() / 100.0d) as int
-        if (ms >= 250) dim(target > cur ? "dimUp" : "dimDown", ms)
+    int want = pctToStep(target)
+    int cur = curStep()
+    if (want == steps()) {
+        dim("dimUp", (steps() + 1) * stepMs())
+    } else if (want == 0) {
+        dim("dimDown", (steps() + 1) * stepMs())
+    } else if (want != cur) {
+        dim(want > cur ? "dimUp" : "dimDown", holdForSteps(Math.abs(want - cur)))
     }
-    setLevelAttr(target)
-    setLightAttr(true, "set to ${target}%")
+    setStep(want)
+    setLightAttr(true, "set to ${stepToPct(want)}%")
     pushBondState()
 }
 
@@ -240,7 +243,7 @@ def startLightLevelChange(String direction) {
     }
     state.levelChange = [dir: which, at: now()]
     state.lastSent = now()
-    runIn(((rangeMs() / 1000) as int) + 2, "stopLightLevelChange")   // never hold forever
+    runIn((((steps() + 1) * stepMs()) / 1000 as int) + 1, "stopLightLevelChange")   // never hold forever
 }
 
 def stopLightLevelChange() {
@@ -249,8 +252,8 @@ def stopLightLevelChange() {
     state.remove("levelChange")
     unschedule("stopLightLevelChange")
     try { bondPut("/v2/devices/${devId()}/actions/Stop") } catch (e) { log.error "${device.displayName}: Stop failed: ${e.message}" }
-    int d = Math.round((now() - (lc.at as long)) * 100.0d / rangeMs()) as int
-    setLevelAttr(lvl() + (lc.dir == "dimUp" ? d : -d))
+    int n = stepsForHold(now() - (lc.at as long))
+    setStep(curStep() + (lc.dir == "dimUp" ? n : -n))
     if (lc.dir == "dimUp") { setLightAttr(true, "dimmed up"); pushBondState() }
 }
 
@@ -313,11 +316,13 @@ private void setFanAttrs(int speed, String why) {
     if (speed > 0) sendEvent(name: "level", value: max ? Math.round(speed * 100.0d / max) as int : 100, unit: "%")
 }
 
-private void setLevelAttr(int v) {
-    v = Math.max(1, Math.min(100, v))
-    state.lightLevel = v
-    sendEvent(name: "lightLevel", value: v, unit: "%")
-    lightDevice()?.parse([[name: "level", value: v, unit: "%"]])
+// Brightness position in steps: 0 = dimmest .. steps() = brightest, shown as 1-100 %.
+private void setStep(int st) {
+    st = Math.max(0, Math.min(steps(), st))
+    state.lightStep = st
+    int pct = stepToPct(st)
+    sendEvent(name: "lightLevel", value: pct, unit: "%")
+    lightDevice()?.parse([[name: "level", value: pct, unit: "%"]])
 }
 
 private void setLightAttr(boolean isOn, String why) {
@@ -465,8 +470,17 @@ private boolean dbg()  { settings.logEnable != false }
 // on its own, this fan creates the light as its own child.
 
 private boolean dimmable() { state.cmd?.dimUp && state.cmd?.dimDown }
-private int rangeMs()      { (((settings.dimRangeSeconds ?: 8) as BigDecimal) * 1000) as int }
-private int lvl()          { (state.lightLevel ?: 100) as int }
+private int steps()        { Math.max(1, (settings.dimSteps ?: 8) as int) }
+private int stepMs()       { (((settings.dimStepSeconds ?: 1.3) as BigDecimal) * 1000) as int }
+private int curStep()      { state.lightStep != null ? (state.lightStep as int) : steps() }
+private int pctToStep(int pct) { Math.round((Math.max(1, pct) - 1) * steps() / 99.0d) as int }
+private int stepToPct(int st)  { 1 + (Math.round(st * 99.0d / steps()) as int) }
+
+// Measured on an RF fan light: the first step lands ~0.3 s after the press (so a quick tap
+// changes nothing), then one more every stepMs() while held.
+@Field static final int FIRST_STEP_MS = 300
+private int holdForSteps(int n) { FIRST_STEP_MS + (int) ((n - 0.5d) * stepMs()) }   // release mid-step
+private int stepsForHold(long ms) { ms < FIRST_STEP_MS ? 0 : 1 + (int) ((ms - FIRST_STEP_MS) / stepMs()) }
 
 private String lightType() { dimmable() ? "Generic Component Dimmer" : "Generic Component Switch" }
 

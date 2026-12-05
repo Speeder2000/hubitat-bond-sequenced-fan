@@ -17,7 +17,7 @@ The driver never relies on a guess. It sends sequences of the fan's **real remot
 | Light on | Tap Dim Up (turns the light on at its last brightness) |
 | Light off | Tap Dim Up, then Light toggle |
 | Dim up / down | Tap once, or hold for *N* seconds |
-| Light brightness % | Hold Dim Up/Down for a time proportional to the change (estimated, see below) |
+| Light brightness % | Hold Dim Up/Down for the number of brightness steps needed (estimated, see below) |
 
 After each sequence, the driver also updates Bond's own record of the fan, so the Bond app agrees with Hubitat.
 
@@ -80,7 +80,7 @@ Percentages (`setLevel`) map onto every speed, e.g. 50 % on a 6-speed fan = spee
 ## Limitations
 
 - **Toggle-only lights** (no Dim Up on the remote) can't be forced on or off. The driver tracks their state, and the Fix commands let you correct it.
-- **Brightness is an estimate.** On remotes with Dim Up and Dim Down, the light is a dimmer. When you set a level, the driver holds Dim Up/Down for a time proportional to the change, based on the *Seconds of Dim Up/Down from dimmest to brightest* setting (default 8). The fan never reports brightness, so the estimate drifts, especially after the wall remote is used. Setting 100 % or 1 % runs the light to the end of its range and resets the estimate.
+- **Brightness is an estimate, in steps.** On remotes with Dim Up and Dim Down, the light is a dimmer. Many RF lights dim in discrete steps while the button is held: the first step about 0.3 s after the press, then one every ~1.3 s. The driver tracks the position in steps and holds Dim Up/Down for a whole number of them, releasing mid-step. Calibrate with *Brightness steps from dimmest to brightest* (default 8) and *Seconds per brightness step* (default 1.3). The fan never reports brightness, so the estimate drifts after the wall remote is used. Setting 100 % or 1 % runs the light to the end of its range and resets it.
 - **Sequences take a few seconds.** For example, turning off a 6-speed fan is 7 presses. Commands on the same device are queued and run one at a time.
 
 ## License
