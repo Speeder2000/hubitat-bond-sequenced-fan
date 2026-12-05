@@ -31,6 +31,7 @@ For those toggle-only cases, the driver also has **Fix fan state** and **Fix lig
 ## Features
 
 - Standard Hubitat **Fan Controller**: `on`/`off`, `setSpeed` (low … high), `cycleSpeed`, and `setLevel` (percent mapped onto the fan's speeds).
+- **Fan Speed Up / Fan Speed Down** (one step, like the remote) and **Set Fan Speed** (an exact speed number, e.g. 3 on a 6-speed fan).
 - The fan's light becomes a separate **child switch**, so voice assistants see a fan and a light.
 - **Works with Google Home and Alexa** through Hubitat's built-in integrations, which see the fan and its light as normal devices.
 - **Local only:** the driver talks straight to the Bond Bridge's local API on your network. No cloud, no Bond integration app.

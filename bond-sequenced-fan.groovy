@@ -43,6 +43,9 @@ metadata {
         attribute "fanSpeed", "number"
         attribute "light", "enum", ["on", "off"]
 
+        command "fanSpeedUp"
+        command "fanSpeedDown"
+        command "setFanSpeed", [[name: "Speed*", type: "NUMBER", description: "1 to the fan's top speed; 0 = off"]]
         command "lightOn"
         command "lightOff"
         command "lightToggle"
@@ -130,6 +133,26 @@ def cycleSpeed() {
     int cur = (state.speedNow ?: 0) as int
     if (!max) { cur ? off() : on(); return }
     runFan(cur >= max ? 0 : cur + 1)
+}
+
+// One step up or down, like the remote (down from speed 1 = off, up from off = speed 1),
+// but sent as a full sequence so it lands on the right speed even if the fan drifted.
+def fanSpeedUp() {
+    int max = maxSpeed()
+    int cur = (state.speedNow ?: 0) as int
+    if (!max) { on(); return }
+    runFan(Math.min(cur + 1, max))
+}
+
+def fanSpeedDown() {
+    int cur = (state.speedNow ?: 0) as int
+    if (!maxSpeed()) { off(); return }
+    runFan(Math.max(cur - 1, 0))
+}
+
+def setFanSpeed(speed) {
+    int s = Math.max(0, (speed ?: 0) as int)
+    runFan(maxSpeed() ? Math.min(s, maxSpeed()) : (s > 0 ? 1 : 0))
 }
 
 def setLevel(level, duration = null) {
