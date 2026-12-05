@@ -68,7 +68,7 @@ For those toggle-only cases, the driver also has **Fix fan state** and **Fix lig
 
 ## Speed names
 
-The named speeds are spread across however many speeds the fan has:
+Fans with up to 4 speeds advertise one name per speed, so Google Home and dashboards show the right number of speeds: 3 speeds = low / medium / high, 4 = low / medium-low / medium-high / high. Fans with 5 or more speeds advertise all five names, spread across the speeds. Any standard name still works on any fan:
 
 | Fan speeds | low | medium-low | medium | medium-high | high |
 |---|---|---|---|---|---|

@@ -114,7 +114,7 @@ def configure() {
     log.info "${device.displayName}: buttons ${cmd.keySet()}, ${state.maxSpeed ?: 'no'} speeds"
 
     sendEvent(name: "supportedFanSpeeds",
-              value: JsonOutput.toJson(state.maxSpeed ? NAMED + ["on", "off"] : ["on", "off"]))
+              value: JsonOutput.toJson(state.maxSpeed ? speedNames() + ["off"] : ["on", "off"]))
     if (cmd.light) ensureLightChild()
 
     syncFromBond(true)   // start from whatever Bond believes
@@ -134,9 +134,12 @@ def off() { runFan(0) }
 def setSpeed(String s) {
     if (s == "off") { off(); return }
     if (s == "on" || s == "auto") { on(); return }
-    int i = NAMED.indexOf(s)
+    if (!maxSpeed()) { on(); return }
+    int i = speedNames().indexOf(s)
+    if (i >= 0 && maxSpeed() <= 4) { runFan(i + 1); return }     // one name per speed
+    i = NAMED.indexOf(s)                                         // any other standard name
     if (i < 0) { log.warn "Unknown speed '${s}'"; return }
-    runFan(maxSpeed() ? namedToNum(i) : 1)
+    runFan(namedToNum(i))
 }
 
 def cycleSpeed() {
@@ -418,7 +421,19 @@ private int onSpeed() {
     return Math.max(1, maxSpeed() ? Math.min(s, maxSpeed()) : 1)
 }
 
-// low..high spread across the fan's speeds: 3 speeds -> 1,1,2,2,3   6 speeds -> 1,2,4,5,6
+// The speed names this fan advertises (Google Home and dashboards count these):
+// one name per speed up to 4 speeds, otherwise all five spread across the speeds.
+private List speedNames() {
+    switch (maxSpeed()) {
+        case 1: return ["low"]
+        case 2: return ["low", "high"]
+        case 3: return ["low", "medium", "high"]
+        case 4: return ["low", "medium-low", "medium-high", "high"]
+        default: return NAMED
+    }
+}
+
+// Standard names spread across the fan's speeds: 3 speeds -> 1,1,2,2,3   6 speeds -> 1,2,4,5,6
 private int namedToNum(int i) {
     return Math.max(1, Math.round((i + 1) * maxSpeed() / 5.0d) as int)
 }
@@ -426,6 +441,7 @@ private int namedToNum(int i) {
 private String numToName(int n) {
     if (n <= 0) return "off"
     if (!maxSpeed()) return "on"
+    if (maxSpeed() <= 4) return speedNames()[Math.min(n, maxSpeed()) - 1]
     int best = 0
     int bestDiff = 99
     NAMED.eachWithIndex { nm, i ->
