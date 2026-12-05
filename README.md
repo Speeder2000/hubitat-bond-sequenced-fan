@@ -83,6 +83,10 @@ Percentages (`setLevel`) map onto every speed, e.g. 50 % on a 6-speed fan = spee
 - **Brightness is an estimate, in steps.** On remotes with Dim Up and Dim Down, the light is a dimmer. Many RF lights dim in discrete steps while the button is held: the first step about 0.3 s after the press, then one every ~1.3 s. The driver tracks the position in steps and holds Dim Up/Down for a whole number of them, releasing mid-step. Calibrate with *Brightness steps from dimmest to brightest* (default 8) and *Seconds per brightness step* (default 1.3). The fan never reports brightness, so the estimate drifts after the wall remote is used. Setting 100 % or 1 % runs the light to the end of its range and resets it.
 - **Sequences take a few seconds.** For example, turning off a 6-speed fan is 7 presses. Commands on the same device are queued and run one at a time.
 
+## Hunter fans: protocol notes
+
+[docs/hunter-rf.md](docs/hunter-rf.md) documents the decoded Hunter 433.92 MHz RF protocol: frame format, check value, command codes and observed behavior. It also explains how to add **Dim Up / Dim Down** in Bond to fans whose remote template lacks them. Since the fans share a receiver, that gives every fan's light reliable on/off and brightness in this driver.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
