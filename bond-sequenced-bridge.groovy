@@ -28,6 +28,7 @@ metadata {
     preferences {
         input "bondIp", "text", title: "Bond Bridge IP address", required: true
         input "bondToken", "password", title: "Bond local token", required: true
+        input "speedCount", "number", title: "Number of fan speeds for all fans (blank = what Bond reports for each fan)", range: "1..10"
         input "pressDelay", "number", title: "Pause between button presses (ms)", defaultValue: 750, range: "200..5000"
         input "syncMinutes", "enum", title: "Read Bond's state every", defaultValue: "1",
               options: ["0": "Never", "1": "1 minute", "5": "5 minutes", "15": "15 minutes"]
@@ -83,6 +84,7 @@ def bridgeIp()          { bondIp }
 def bridgeToken()       { bondToken }
 def bridgePressDelay()  { pressDelay ?: 750 }
 def bridgeSyncMinutes() { syncMinutes ?: "1" }
+def bridgeSpeedCount()  { speedCount }
 
 def lightFor(String fanDni) { getChildDevice("${fanDni}-light") }
 

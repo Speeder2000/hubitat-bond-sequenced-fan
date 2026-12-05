@@ -59,6 +59,7 @@ metadata {
         input "bondToken", "password", title: "Bond local token (leave blank if created by a Bond Sequenced Bridge)"
         input "bondDeviceId", "text", title: "Bond device ID (leave blank if created by a Bond Sequenced Bridge)"
         input "pressDelay", "number", title: "Pause between button presses (ms; blank = bridge setting, or 750)", range: "200..5000"
+        input "speedCount", "number", title: "Number of fan speeds (blank = bridge setting, or what Bond reports)", range: "1..10"
         input "defaultOnSpeed", "number", title: "Speed for a plain 'on' before any speed was used", defaultValue: 1
         input "reliableLight", "bool", title: "Reliable light on/off using a Dim Up tap (only on remotes with Dim Up)", defaultValue: true
         input "syncMinutes", "enum", title: "Read Bond's state every (blank = bridge setting, or 1 minute)",
@@ -99,7 +100,9 @@ def configure() {
         }
     }
     state.cmd = cmd
-    state.maxSpeed = (cmd.up && cmd.down && cmd.min && props.max_speed) ? (props.max_speed as int) : 0
+    // Bond's speed count comes from the remote model and can be wrong for the actual fan
+    def speeds = settings.speedCount ?: getParent()?.bridgeSpeedCount() ?: props.max_speed
+    state.maxSpeed = (cmd.up && cmd.down && cmd.min && speeds) ? (speeds as int) : 0
     log.info "${device.displayName}: buttons ${cmd.keySet()}, ${state.maxSpeed ?: 'no'} speeds"
 
     sendEvent(name: "supportedFanSpeeds",

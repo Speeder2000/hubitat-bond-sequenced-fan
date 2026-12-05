@@ -60,6 +60,7 @@ For those toggle-only cases, the driver also has **Fix fan state** and **Fix lig
 | Setting | Default | Notes |
 |---|---|---|
 | Pause between button presses | 750 ms | Raise it if the fan misses presses during speed sequences. Set on the bridge; a fan's own value overrides it |
+| Number of fan speeds | from Bond | Bond's count comes from the remote model and can be wrong (e.g. a 3-speed fan on a 6-speed remote template). Set it on the bridge for all fans, or on one fan |
 | Speed for a plain "on" | 1 | Used until a speed has been set; after that, "on" restores the last speed |
 | Reliable light on/off using a Dim Up tap | on | Turn off to use simple toggle-and-track instead |
 | Read Bond's state every | 1 minute | Skipped for 20 s after the driver sends a command. Set on the bridge; a fan's own value overrides it |
