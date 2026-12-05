@@ -9,9 +9,10 @@
  *
  *    Fan off          -> Speed Down x (max speed + 1)
  *    Fan on, speed N  -> Min Speed, then Speed Up x (N - 1)
- *    Light on         -> tap Dim Up (turns the light on at its last brightness)
- *    Light off        -> tap Dim Up, then Light toggle
- *    Dim up / down    -> tap the button once, or hold it for N seconds
+ *    Light on         -> one step of Dim Up, then one step of Dim Down (turns the light
+ *                        on and leaves the brightness where it was)
+ *    Light off        -> the same, then Light toggle
+ *    Dim up / down    -> one step, or hold the button for N seconds
  *    Light level %    -> hold Dim Up/Down for a whole number of brightness steps
  *                        (the light dims in steps: first ~0.3 s after the press,
  *                        then one every ~1.3 s while held). The position is an
@@ -54,8 +55,8 @@ metadata {
         command "lightOn"
         command "lightOff"
         command "lightToggle"
-        command "lightDimUp", [[name: "Seconds", type: "NUMBER", description: "Hold time in seconds; blank = one tap"]]
-        command "lightDimDown", [[name: "Seconds", type: "NUMBER", description: "Hold time in seconds; blank = one tap"]]
+        command "lightDimUp", [[name: "Seconds", type: "NUMBER", description: "Hold time in seconds; blank = one step"]]
+        command "lightDimDown", [[name: "Seconds", type: "NUMBER", description: "Hold time in seconds; blank = one step"]]
         command "setLightLevel", [[name: "Level*", type: "NUMBER", description: "0-100 % (estimated brightness; 0 = off)"]]
         command "startLightLevelChange", [[name: "Direction*", type: "ENUM", constraints: ["up", "down"]]]
         command "stopLightLevelChange"
@@ -69,7 +70,7 @@ metadata {
         input "pressDelay", "number", title: "Pause between button presses (ms; blank = bridge setting, or 750)", range: "200..5000"
         input "speedCount", "number", title: "Number of fan speeds (blank = bridge setting, or what Bond reports)", range: "1..10"
         input "defaultOnSpeed", "number", title: "Speed for a plain 'on' before any speed was used", defaultValue: 1
-        input "reliableLight", "bool", title: "Reliable light on/off using a Dim Up tap (only on remotes with Dim Up)", defaultValue: true
+        input "reliableLight", "bool", title: "Reliable light on/off using Dim Up (only on remotes with Dim Up and Dim Down)", defaultValue: true
         input "dimSteps", "number", title: "Brightness steps from dimmest to brightest", defaultValue: 8, range: "1..30"
         input "dimStepSeconds", "decimal", title: "Seconds per brightness step while Dim Up/Down is held", defaultValue: 1.3, range: "0.3..5"
         input "syncMinutes", "enum", title: "Read Bond's state every (blank = bridge setting, or 1 minute)",
@@ -201,10 +202,10 @@ def lightDimUp(seconds = null)   { dimCommand("dimUp", seconds) }
 def lightDimDown(seconds = null) { dimCommand("dimDown", seconds) }
 
 private void dimCommand(String which, seconds) {
-    BigDecimal s = seconds ? (seconds as BigDecimal) : 0
-    if (!dim(which, (s * 1000) as int)) return
+    int ms = seconds ? (((seconds as BigDecimal) * 1000) as int) : holdForSteps(1)   // blank = one step
+    if (!dim(which, ms)) return
     if (dimmable()) {
-        int n = stepsForHold((s * 1000) as long)                       // a tap moves 0 steps
+        int n = stepsForHold(ms as long)
         setStep(curStep() + (which == "dimUp" ? n : -n))
     }
     if (which == "dimUp") { setLightAttr(true, "dimmed up"); pushBondState() }
@@ -217,7 +218,7 @@ def setLightLevel(level) {
     int target = Math.max(0, Math.min(100, (level ?: 0) as int))
     if (target == 0) { lightOff(); return }
     if (!dimmable()) { lightOn(); return }
-    if (!dim("dimUp", 0)) return                              // on, at its last brightness
+    if (!ensureLightOn()) return                              // on, at its last brightness
     int want = pctToStep(target)
     int cur = curStep()
     if (want == steps()) {
@@ -293,7 +294,7 @@ private void runFan(int speed) {
 private void setLight(boolean wantOn) {
     if (!state.cmd?.light) { log.warn "${device.displayName} has no light button"; return }
     if (state.cmd.dimUp && settings.reliableLight != false) {
-        if (!dim("dimUp", 0)) return              // light is now on, at its last brightness
+        if (!ensureLightOn()) return              // light is now on, at its last brightness
         if (!wantOn && !press("light")) return    // ...and one toggle turns it off
     } else if (wantOn != (state.lightOn as boolean)) {
         if (!press("light")) return
@@ -381,9 +382,16 @@ private boolean press(String which, int times = 1) {
     return true
 }
 
-// Press a dim button and release it with Bond's Stop action.
-// holdMs = 0 releases immediately: one step, which also turns the light on at its
-// last brightness (tested: about 0.2 s from press to release).
+// Turn the light on without changing its brightness. Dim Up turns the light on from off,
+// but a very short press sent from the hub is dropped, so hold exactly one step up and
+// then one step down (only up when already at the top, where up changes nothing).
+private boolean ensureLightOn() {
+    if (!dim("dimUp", holdForSteps(1))) return false
+    if (curStep() < steps() && state.cmd?.dimDown) return dim("dimDown", holdForSteps(1))
+    return true
+}
+
+// Press a dim button and release it with Bond's Stop action after holdMs.
 private boolean dim(String which, int holdMs) {
     String id = state.cmd?."${which}"
     if (!id) { log.warn "${device.displayName}: no '${which}' button"; return false }

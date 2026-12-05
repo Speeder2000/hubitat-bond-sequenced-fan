@@ -14,9 +14,9 @@ The driver never relies on a guess. It sends sequences of the fan's **real remot
 |---|---|
 | Fan off | Speed Down × (number of speeds + 1) |
 | Fan on at speed *N* | Min Speed, then Speed Up × (*N* − 1) |
-| Light on | Tap Dim Up (turns the light on at its last brightness) |
-| Light off | Tap Dim Up, then Light toggle |
-| Dim up / down | Tap once, or hold for *N* seconds |
+| Light on | One step of Dim Up, then one step of Dim Down (on, brightness unchanged) |
+| Light off | The same, then Light toggle |
+| Dim up / down | One step, or hold for *N* seconds |
 | Light brightness % | Hold Dim Up/Down for the number of brightness steps needed (estimated, see below) |
 
 After each sequence, the driver also updates Bond's own record of the fan, so the Bond app agrees with Hubitat.
@@ -27,7 +27,7 @@ The driver reads each fan's buttons from Bond and uses whatever it finds:
 
 For those toggle-only cases, the driver also has **Fix fan state** and **Fix light state** commands. They correct the recorded state without sending anything to the fan.
 
-> **Check your fan first.** These sequences assume that *Speed Down at the lowest speed turns the fan off*, *Min Speed starts the fan from off*, and *a Dim Up tap turns the light on from off*. That's common for these remotes but not universal. Test with your physical remote before relying on it.
+> **Check your fan first.** These sequences assume that *Speed Down at the lowest speed turns the fan off*, *Min Speed starts the fan from off*, and *Dim Up turns the light on from off*. That's common for these remotes but not universal. Test with your physical remote before relying on it.
 
 ## Features
 
@@ -63,7 +63,7 @@ For those toggle-only cases, the driver also has **Fix fan state** and **Fix lig
 | Pause between button presses | 750 ms | Raise it if the fan misses presses during speed sequences. Set on the bridge; a fan's own value overrides it |
 | Number of fan speeds | from Bond | Bond's count comes from the remote model and can be wrong (e.g. a 3-speed fan on a 6-speed remote template). Set it on the bridge for all fans, or on one fan |
 | Speed for a plain "on" | 1 | Used until a speed has been set; after that, "on" restores the last speed |
-| Reliable light on/off using a Dim Up tap | on | Turn off to use simple toggle-and-track instead |
+| Reliable light on/off using Dim Up | on | Turn off to use simple toggle-and-track instead |
 | Read Bond's state every | 1 minute | Skipped for 20 s after the driver sends a command. Set on the bridge; a fan's own value overrides it |
 
 ## Speed names

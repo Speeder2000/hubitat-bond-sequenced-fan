@@ -49,8 +49,8 @@ Also tried: `00100000101` and `01000000101` both act as **light toggles**. No se
 - **Fan:** Speed Down at the lowest speed turns the fan off, and Min Speed starts it from off at speed 1. These two are what make reliable on/off and speed possible.
 - **Brightness steps:** the light dims in about **8 steps** between dimmest and brightest.
 - **Hold timing:** while Dim Up/Down is held, the first step comes about **0.3 s** after the press, then one step every **~1.3 s**.
-- **Quick tap:** a very short Dim Up press (under ~0.3 s) turns the light **on at its last brightness** without changing the brightness. If the light is already on, it does nothing visible.
-- **Reliable light off:** tap Dim Up, then send the Light toggle.
+- **Turning on with Dim Up:** Dim Up turns the light on from off, at its last brightness. A very short press is unreliable, though: sent from a Hubitat hub, presses up to 0.25 s were dropped. A reliable way is one step up then one step down (about 1 s each), which turns the light on and leaves the brightness unchanged.
+- **Reliable light off:** turn it on that way, then send the Light toggle.
 - **Remote templates:** some Bond remote templates for these fans lack Dim Up/Dim Down, or report the wrong number of speeds (6 for a 3-speed fan). The speed count can't be changed through Bond's API. The driver's *Number of fan speeds* setting overrides it.
 
 ## Adding missing buttons
