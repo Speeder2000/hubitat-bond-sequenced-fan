@@ -38,25 +38,30 @@ For those toggle-only cases, the driver also has **Fix fan state** and **Fix lig
 
 ## Install
 
-1. **Add the driver:** in Hubitat, go to **Drivers Code → New Driver → Import** and paste:
-   `https://raw.githubusercontent.com/Speeder2000/hubitat-bond-sequenced-fan/main/bond-sequenced-fan.groovy`
-   Then click **Save**.
-2. **Create a device:** go to **Devices → Add Device → Virtual** and choose type **Bond Sequenced Fan**. Create one device per fan.
-3. **Fill in the preferences:**
+1. **Add both drivers:** in Hubitat, go to **Drivers Code → New Driver → Import**, paste each link, and click **Save**:
+   - `https://raw.githubusercontent.com/Speeder2000/hubitat-bond-sequenced-fan/main/bond-sequenced-fan.groovy`
+   - `https://raw.githubusercontent.com/Speeder2000/hubitat-bond-sequenced-fan/main/bond-sequenced-bridge.groovy`
+2. **Create one bridge device:** go to **Devices → Add Device → Virtual** and choose type **Bond Sequenced Bridge**.
+3. **Fill in the bridge's preferences:**
    - **Bond Bridge IP address**
    - **Bond local token:** in the Bond app, open the bridge's settings and look under *Advanced*. Or run `GET http://<bond-ip>/v2/token` shortly after power-cycling the bridge.
-   - **Bond device ID:** run `GET http://<bond-ip>/v2/devices` with the header `BOND-Token: <token>` to list the IDs. Then `GET /v2/devices/<id>` shows each device's name.
-4. **Save Preferences.** The driver reads the fan's buttons and number of speeds from Bond, and creates the "*Fan name* Light" child device. Check the log for a line like `buttons [...], 6 speeds`.
-5. **Test from the device page.** Try on, off, speeds, and light on/off. If presses get missed, raise **Pause between button presses**; the default is 750 ms.
+4. **Save Preferences.** The bridge finds every ceiling fan set up in Bond, creates a fan device for each one (named as in the Bond app), and adds a "*Fan name* Light" device for fans with a light. The log lists what it added and skipped. Fans with no remote buttons stored in Bond are skipped, as are devices that aren't fans.
+5. **Test from a fan's device page.** Try on, off, speeds, and light on/off. If presses get missed, raise **Pause between button presses** on the bridge, or on just that fan.
+
+**Adding fans later:** after you set up a new fan in the Bond app, click **Discover** on the bridge device. Existing devices keep their names and settings.
+
+**Already using Bond's own Hubitat integration?** Both can be installed side by side; this driver's devices have separate names and network IDs. Don't share the other integration's devices with Google Home or Alexa, though, because they send Bond's guessing commands.
+
+**Using a fan without the bridge:** create a virtual **Bond Sequenced Fan** device and enter the IP, token and Bond device ID in its own preferences. To list device IDs, run `GET http://<bond-ip>/v2/devices` with the header `BOND-Token: <token>`.
 
 ## Settings
 
 | Setting | Default | Notes |
 |---|---|---|
-| Pause between button presses | 750 ms | Raise it if the fan misses presses during speed sequences |
+| Pause between button presses | 750 ms | Raise it if the fan misses presses during speed sequences. Set on the bridge; a fan's own value overrides it |
 | Speed for a plain "on" | 1 | Used until a speed has been set; after that, "on" restores the last speed |
 | Reliable light on/off using a Dim Up tap | on | Turn off to use simple toggle-and-track instead |
-| Read Bond's state every | 1 minute | Skipped for 20 s after the driver sends a command |
+| Read Bond's state every | 1 minute | Skipped for 20 s after the driver sends a command. Set on the bridge; a fan's own value overrides it |
 
 ## Speed names
 

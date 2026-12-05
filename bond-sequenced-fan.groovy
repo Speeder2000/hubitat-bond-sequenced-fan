@@ -20,9 +20,10 @@
  *  After every sequence the driver also writes the result into Bond's own state,
  *  so the Bond app agrees, and (optionally) reads Bond's state back on a schedule.
  *
- *  Setup: Drivers Code -> New Driver -> paste -> Save.
- *         Devices -> Add Device -> Virtual -> type "Bond Sequenced Fan".
- *         Fill in Bond IP, token and device ID, then Save Preferences.
+ *  Setup: normally created for you by the "Bond Sequenced Bridge" driver, which
+ *         supplies the IP, token and device ID. To use it on its own instead:
+ *         Devices -> Add Device -> Virtual -> type "Bond Sequenced Fan", then fill
+ *         in Bond IP, token and device ID and Save Preferences.
  */
 import groovy.json.JsonOutput
 import groovy.transform.Field
@@ -51,13 +52,13 @@ metadata {
         command "fixLightState", [[name: "Light*", type: "ENUM", constraints: ["on", "off"], description: "Record the light's real state without sending anything"]]
     }
     preferences {
-        input "bondIp", "text", title: "Bond Bridge IP address", required: true
-        input "bondToken", "password", title: "Bond local token", required: true
-        input "bondDeviceId", "text", title: "Bond device ID", required: true
-        input "pressDelay", "number", title: "Pause between button presses (ms)", defaultValue: 750, range: "200..5000"
+        input "bondIp", "text", title: "Bond Bridge IP address (leave blank if created by a Bond Sequenced Bridge)"
+        input "bondToken", "password", title: "Bond local token (leave blank if created by a Bond Sequenced Bridge)"
+        input "bondDeviceId", "text", title: "Bond device ID (leave blank if created by a Bond Sequenced Bridge)"
+        input "pressDelay", "number", title: "Pause between button presses (ms; blank = bridge setting, or 750)", range: "200..5000"
         input "defaultOnSpeed", "number", title: "Speed for a plain 'on' before any speed was used", defaultValue: 1
         input "reliableLight", "bool", title: "Reliable light on/off using a Dim Up tap (only on remotes with Dim Up)", defaultValue: true
-        input "syncMinutes", "enum", title: "Read Bond's state every", defaultValue: "1",
+        input "syncMinutes", "enum", title: "Read Bond's state every (blank = bridge setting, or 1 minute)",
               options: ["0": "Never", "1": "1 minute", "5": "5 minutes", "15": "15 minutes"]
         input "logEnable", "bool", title: "Debug logging", defaultValue: true
     }
@@ -71,18 +72,18 @@ def installed() {
 }
 
 def updated() {
-    if (bondIp && bondToken && bondDeviceId) configure()
+    if (ip() && token() && devId()) configure()
 }
 
 def configure() {
     unschedule()
-    Map props = bondGet("/v2/devices/${bondDeviceId}/properties") ?: [:]
-    Map cmdList = bondGet("/v2/devices/${bondDeviceId}/commands")
+    Map props = bondGet("/v2/devices/${devId()}/properties") ?: [:]
+    Map cmdList = bondGet("/v2/devices/${devId()}/commands")
     if (cmdList == null) { log.error "Could not read buttons from Bond; check IP, token and device ID"; return }
 
     Map cmd = [:]
     cmdList.keySet().findAll { !it.startsWith("_") }.each { id ->
-        Map c = bondGet("/v2/devices/${bondDeviceId}/commands/${id}")
+        Map c = bondGet("/v2/devices/${devId()}/commands/${id}")
         if (!c) return
         switch (c.action) {
             case "IncreaseSpeed": cmd.up = id; break
@@ -103,7 +104,7 @@ def configure() {
     if (cmd.light) ensureLightChild()
 
     syncFromBond(true)   // start from whatever Bond believes
-    int m = (settings.syncMinutes ?: "1") as int
+    int m = syncMin()
     if (m == 1) runEvery1Minute("syncFromBond")
     else if (m == 5) runEvery5Minutes("syncFromBond")
     else if (m == 15) runEvery15Minutes("syncFromBond")
@@ -203,7 +204,7 @@ private void setLight(boolean wantOn) {
         if (!wantOn && !press("light")) return    // ...and one toggle turns it off
     } else if (wantOn != (state.lightOn as boolean)) {
         if (!press("light")) return
-    } else if (logEnable) {
+    } else if (dbg()) {
         log.debug "Light already ${wantOn ? 'on' : 'off'}; nothing sent"
     }
     setLightAttr(wantOn, "commanded")
@@ -226,13 +227,13 @@ private void setLightAttr(boolean isOn, String why) {
     state.lightOn = isOn
     String v = isOn ? "on" : "off"
     sendEvent(name: "light", value: v, descriptionText: "${device.displayName} light ${v} (${why})")
-    getChildDevice(lightDni())?.parse([[name: "switch", value: v, descriptionText: "${device.displayName} Light ${v} (${why})"]])
+    lightDevice()?.parse([[name: "switch", value: v, descriptionText: "${device.displayName} Light ${v} (${why})"]])
 }
 
 def syncFromBond(boolean force = false) {
     // skip right after we sent something; our own update to Bond may still be in flight
     if (!force && state.lastSent && now() - (state.lastSent as long) < 20000) return
-    Map s = bondGet("/v2/devices/${bondDeviceId}/state")
+    Map s = bondGet("/v2/devices/${devId()}/state")
     if (!s) return
     int max = maxSpeed()
     int sp = ((s.power ?: 0) as int) == 1 ? (max ? Math.min(max, Math.max(1, (s.speed ?: 1) as int)) : 1) : 0
@@ -247,8 +248,8 @@ private void pushBondState() {
     Map s = [power: ((state.speedNow ?: 0) as int) > 0 ? 1 : 0]
     if (maxSpeed() && state.lastSpeed) s.speed = state.lastSpeed as int
     if (state.cmd?.light) s.light = state.lightOn ? 1 : 0
-    asynchttpPatch("bondPatched", [uri: "http://${bondIp}", path: "/v2/devices/${bondDeviceId}/state",
-                                   headers: ["BOND-Token": bondToken], body: JsonOutput.toJson(s),
+    asynchttpPatch("bondPatched", [uri: "http://${ip()}", path: "/v2/devices/${devId()}/state",
+                                   headers: ["BOND-Token": token()], body: JsonOutput.toJson(s),
                                    requestContentType: "application/json", contentType: "application/json", timeout: 10])
 }
 
@@ -261,19 +262,19 @@ def bondPatched(resp, data) {
 private boolean press(String which, int times = 1) {
     String id = state.cmd?."${which}"
     if (!id) { log.warn "${device.displayName}: no '${which}' button"; return false }
-    int delay = ((settings.pressDelay ?: 750) as int)
+    int delay = delayMs()
     for (int i = 0; i < times; i++) {
         if (i > 0) pauseExecution(delay)
         try {
-            httpPut([uri: "http://${bondIp}", path: "/v2/devices/${bondDeviceId}/commands/${id}/tx",
-                     headers: ["BOND-Token": bondToken], body: "{}", requestContentType: "application/json", timeout: 10]) { }
+            httpPut([uri: "http://${ip()}", path: "/v2/devices/${devId()}/commands/${id}/tx",
+                     headers: ["BOND-Token": token()], body: "{}", requestContentType: "application/json", timeout: 10]) { }
         } catch (e) {
             log.error "${device.displayName}: sending '${which}' failed: ${e.message}"
             return false
         }
     }
     state.lastSent = now()
-    if (logEnable) log.debug "Sent ${which} x${times}"
+    if (dbg()) log.debug "Sent ${which} x${times}"
     pauseExecution(delay)   // let the last press finish before anything else is sent
     return true
 }
@@ -285,29 +286,29 @@ private boolean dim(String which, int holdMs) {
     String id = state.cmd?."${which}"
     if (!id) { log.warn "${device.displayName}: no '${which}' button"; return false }
     try {
-        bondPut("/v2/devices/${bondDeviceId}/commands/${id}/tx")
+        bondPut("/v2/devices/${devId()}/commands/${id}/tx")
         if (holdMs > 0) pauseExecution(holdMs)
-        bondPut("/v2/devices/${bondDeviceId}/actions/Stop")
+        bondPut("/v2/devices/${devId()}/actions/Stop")
     } catch (e) {
         log.error "${device.displayName}: ${which} failed: ${e.message}"
-        try { bondPut("/v2/devices/${bondDeviceId}/actions/Stop") } catch (ignored) { }
+        try { bondPut("/v2/devices/${devId()}/actions/Stop") } catch (ignored) { }
         return false
     }
     state.lastSent = now()
-    if (logEnable) log.debug "${which} ${holdMs ? "held ${holdMs} ms" : 'tapped'}"
-    pauseExecution((settings.pressDelay ?: 750) as int)
+    if (dbg()) log.debug "${which} ${holdMs ? "held ${holdMs} ms" : 'tapped'}"
+    pauseExecutiondelayMs()
     return true
 }
 
 private void bondPut(String path) {
-    httpPut([uri: "http://${bondIp}", path: path, headers: ["BOND-Token": bondToken],
+    httpPut([uri: "http://${ip()}", path: path, headers: ["BOND-Token": token()],
              body: "{}", requestContentType: "application/json", timeout: 10]) { }
 }
 
 private Map bondGet(String path) {
     Map res = null
     try {
-        httpGet([uri: "http://${bondIp}", path: path, headers: ["BOND-Token": bondToken], timeout: 10]) { resp -> res = resp.data as Map }
+        httpGet([uri: "http://${ip()}", path: path, headers: ["BOND-Token": token()], timeout: 10]) { resp -> res = resp.data as Map }
     } catch (e) {
         log.error "Bond GET ${path} failed: ${e.message}"
     }
@@ -340,9 +341,25 @@ private String numToName(int n) {
     return NAMED[best]
 }
 
+/* ---------------- settings (from the bridge when there is one) ---------------- */
+
+private String ip()    { settings.bondIp ?: getParent()?.bridgeIp() }
+private String token() { settings.bondToken ?: getParent()?.bridgeToken() }
+private String devId() { settings.bondDeviceId ?: device.getDataValue("bondDeviceId") }
+private int delayMs()  { (settings.pressDelay ?: getParent()?.bridgePressDelay() ?: 750) as int }
+private int syncMin()  { (settings.syncMinutes ?: getParent()?.bridgeSyncMinutes() ?: "1") as int }
+private boolean dbg()  { settings.logEnable != false }
+
+/* ---------------- light device ---------------- */
+// Under a bridge the light is the bridge's child (a sibling of this fan);
+// on its own, this fan creates the light as its own child.
+
 private String lightDni() { "${device.deviceNetworkId}-light" }
 
+private def lightDevice() { getParent() ? getParent().lightFor(device.deviceNetworkId) : getChildDevice(lightDni()) }
+
 private void ensureLightChild() {
+    if (getParent()) { getParent().ensureLight(device); return }
     if (getChildDevice(lightDni())) return
     addChildDevice("hubitat", "Generic Component Switch", lightDni(),
                    [name: "${device.displayName} Light", label: "${device.displayName} Light", isComponent: false])
