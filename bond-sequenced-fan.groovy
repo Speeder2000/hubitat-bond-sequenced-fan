@@ -296,7 +296,7 @@ private boolean dim(String which, int holdMs) {
     }
     state.lastSent = now()
     if (dbg()) log.debug "${which} ${holdMs ? "held ${holdMs} ms" : 'tapped'}"
-    pauseExecutiondelayMs()
+    pauseExecution(delayMs())
     return true
 }
 
