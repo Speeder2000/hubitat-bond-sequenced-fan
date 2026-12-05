@@ -88,18 +88,25 @@ def bridgeSpeedCount()  { speedCount }
 
 def lightFor(String fanDni) { getChildDevice("${fanDni}-light") }
 
-def ensureLight(fan) {
+// type: "Generic Component Dimmer" for dimmable lights, "Generic Component Switch" otherwise.
+// An existing light of the wrong type is replaced, keeping its name.
+def ensureLight(fan, String type = "Generic Component Switch") {
     String dni = "${fan.deviceNetworkId}-light"
-    if (getChildDevice(dni)) return
-    addChildDevice("hubitat", "Generic Component Switch", dni,
-                   [name: "${fan.displayName} Light", label: "${fan.displayName} Light", isComponent: false])
+    def c = getChildDevice(dni)
+    if (c && c.typeName == type) return
+    String label = c?.label ?: "${fan.displayName} Light"
+    if (c) { log.info "Replacing '${label}' with a ${type}"; deleteChildDevice(dni) }
+    addChildDevice("hubitat", type, dni, [name: label, label: label, isComponent: false])
 }
 
-/* ---------------- light devices (Generic Component Switch) ---------------- */
+/* ---------------- light devices (Generic Component Switch / Dimmer) ---------------- */
 
 def componentOn(cd)      { fanOf(cd)?.lightOn() }
 def componentOff(cd)     { fanOf(cd)?.lightOff() }
 def componentRefresh(cd) { fanOf(cd)?.refresh() }
+def componentSetLevel(cd, level, duration = null) { fanOf(cd)?.setLightLevel(level) }
+def componentStartLevelChange(cd, direction)      { fanOf(cd)?.startLightLevelChange(direction) }
+def componentStopLevelChange(cd)                  { fanOf(cd)?.stopLightLevelChange() }
 
 private def fanOf(cd) { getChildDevice(cd.deviceNetworkId.replaceAll(/-light$/, "")) }
 

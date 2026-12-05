@@ -12,6 +12,9 @@
  *    Light on         -> tap Dim Up (turns the light on at its last brightness)
  *    Light off        -> tap Dim Up, then Light toggle
  *    Dim up / down    -> tap the button once, or hold it for N seconds
+ *    Light level %    -> hold Dim Up/Down for a time proportional to the change
+ *                        (brightness is an estimate: the fan never reports it;
+ *                        going to 100% or 1% runs to the end and resets it)
  *                        (fans without Dim Up: Light toggle, sent only when the
  *                        tracked state differs; use "Fix light state" if someone
  *                        used the wall remote)
@@ -42,6 +45,7 @@ metadata {
 
         attribute "fanSpeed", "number"
         attribute "light", "enum", ["on", "off"]
+        attribute "lightLevel", "number"
 
         command "fanSpeedUp"
         command "fanSpeedDown"
@@ -51,6 +55,9 @@ metadata {
         command "lightToggle"
         command "lightDimUp", [[name: "Seconds", type: "NUMBER", description: "Hold time in seconds; blank = one tap"]]
         command "lightDimDown", [[name: "Seconds", type: "NUMBER", description: "Hold time in seconds; blank = one tap"]]
+        command "setLightLevel", [[name: "Level*", type: "NUMBER", description: "0-100 % (estimated brightness; 0 = off)"]]
+        command "startLightLevelChange", [[name: "Direction*", type: "ENUM", constraints: ["up", "down"]]]
+        command "stopLightLevelChange"
         command "fixFanState", [[name: "Speed*", type: "NUMBER", description: "Record the fan's real speed without sending anything (0 = off)"]]
         command "fixLightState", [[name: "Light*", type: "ENUM", constraints: ["on", "off"], description: "Record the light's real state without sending anything"]]
     }
@@ -62,6 +69,7 @@ metadata {
         input "speedCount", "number", title: "Number of fan speeds (blank = bridge setting, or what Bond reports)", range: "1..10"
         input "defaultOnSpeed", "number", title: "Speed for a plain 'on' before any speed was used", defaultValue: 1
         input "reliableLight", "bool", title: "Reliable light on/off using a Dim Up tap (only on remotes with Dim Up)", defaultValue: true
+        input "dimRangeSeconds", "number", title: "Seconds of Dim Up/Down from dimmest to brightest (used to estimate brightness)", defaultValue: 8, range: "2..30"
         input "syncMinutes", "enum", title: "Read Bond's state every (blank = bridge setting, or 1 minute)",
               options: ["0": "Never", "1": "1 minute", "5": "5 minutes", "15": "15 minutes"]
         input "logEnable", "bool", title: "Debug logging", defaultValue: true
@@ -190,7 +198,57 @@ def lightDimDown(seconds = null) { dimCommand("dimDown", seconds) }
 private void dimCommand(String which, seconds) {
     BigDecimal s = seconds ? (seconds as BigDecimal) : 0
     if (!dim(which, (s * 1000) as int)) return
+    if (dimmable()) {
+        int d = s ? (Math.round(s * 100000.0d / rangeMs()) as int) : 3   // a tap is a small step
+        setLevelAttr(lvl() + (which == "dimUp" ? d : -d))
+    }
     if (which == "dimUp") { setLightAttr(true, "dimmed up"); pushBondState() }
+}
+
+// Set an estimated brightness: make sure the light is on, then hold Dim Up/Down for a
+// time proportional to the change. 100 % and 1 % run past the end, which resets the estimate.
+def setLightLevel(level) {
+    int target = Math.max(0, Math.min(100, (level ?: 0) as int))
+    if (target == 0) { lightOff(); return }
+    if (!dimmable()) { lightOn(); return }
+    if (!dim("dimUp", 0)) return                              // on, at its last brightness
+    int cur = lvl()
+    if (target >= 98) {
+        dim("dimUp", rangeMs() + 1000); target = 100
+    } else if (target <= 2) {
+        dim("dimDown", rangeMs() + 1000); target = 1
+    } else {
+        int ms = Math.round(Math.abs(target - cur) * rangeMs() / 100.0d) as int
+        if (ms >= 250) dim(target > cur ? "dimUp" : "dimDown", ms)
+    }
+    setLevelAttr(target)
+    setLightAttr(true, "set to ${target}%")
+    pushBondState()
+}
+
+// Press-and-hold from a dashboard or rule; the elapsed time updates the estimate.
+def startLightLevelChange(String direction) {
+    if (!dimmable()) return
+    String which = direction == "down" ? "dimDown" : "dimUp"
+    try {
+        bondPut("/v2/devices/${devId()}/commands/${state.cmd[which]}/tx")
+    } catch (e) {
+        log.error "${device.displayName}: ${which} failed: ${e.message}"; return
+    }
+    state.levelChange = [dir: which, at: now()]
+    state.lastSent = now()
+    runIn(((rangeMs() / 1000) as int) + 2, "stopLightLevelChange")   // never hold forever
+}
+
+def stopLightLevelChange() {
+    Map lc = state.levelChange
+    if (!lc) return
+    state.remove("levelChange")
+    unschedule("stopLightLevelChange")
+    try { bondPut("/v2/devices/${devId()}/actions/Stop") } catch (e) { log.error "${device.displayName}: Stop failed: ${e.message}" }
+    int d = Math.round((now() - (lc.at as long)) * 100.0d / rangeMs()) as int
+    setLevelAttr(lvl() + (lc.dir == "dimUp" ? d : -d))
+    if (lc.dir == "dimUp") { setLightAttr(true, "dimmed up"); pushBondState() }
 }
 
 def fixLightState(String v) {
@@ -198,10 +256,13 @@ def fixLightState(String v) {
     pushBondState()
 }
 
-// callbacks from the light child (Generic Component Switch)
+// callbacks from the light child (Generic Component Switch / Dimmer)
 def componentOn(cd)      { lightOn() }
 def componentOff(cd)     { lightOff() }
 def componentRefresh(cd) { refresh() }
+def componentSetLevel(cd, level, duration = null) { setLightLevel(level) }
+def componentStartLevelChange(cd, direction)      { startLightLevelChange(direction) }
+def componentStopLevelChange(cd)                  { stopLightLevelChange() }
 
 /* ---------------- sequences ---------------- */
 
@@ -247,6 +308,13 @@ private void setFanAttrs(int speed, String why) {
     sendEvent(name: "speed", value: numToName(speed))
     sendEvent(name: "fanSpeed", value: speed)
     if (speed > 0) sendEvent(name: "level", value: max ? Math.round(speed * 100.0d / max) as int : 100, unit: "%")
+}
+
+private void setLevelAttr(int v) {
+    v = Math.max(1, Math.min(100, v))
+    state.lightLevel = v
+    sendEvent(name: "lightLevel", value: v, unit: "%")
+    lightDevice()?.parse([[name: "level", value: v, unit: "%"]])
 }
 
 private void setLightAttr(boolean isOn, String why) {
@@ -380,13 +448,23 @@ private boolean dbg()  { settings.logEnable != false }
 // Under a bridge the light is the bridge's child (a sibling of this fan);
 // on its own, this fan creates the light as its own child.
 
+private boolean dimmable() { state.cmd?.dimUp && state.cmd?.dimDown }
+private int rangeMs()      { (((settings.dimRangeSeconds ?: 8) as BigDecimal) * 1000) as int }
+private int lvl()          { (state.lightLevel ?: 100) as int }
+
+private String lightType() { dimmable() ? "Generic Component Dimmer" : "Generic Component Switch" }
+
 private String lightDni() { "${device.deviceNetworkId}-light" }
 
 private def lightDevice() { getParent() ? getParent().lightFor(device.deviceNetworkId) : getChildDevice(lightDni()) }
 
+// Dimmable lights (remote has Dim Up and Dim Down) are created as a dimmer, others as a switch.
+// An existing light of the wrong type is replaced, keeping its name.
 private void ensureLightChild() {
-    if (getParent()) { getParent().ensureLight(device); return }
-    if (getChildDevice(lightDni())) return
-    addChildDevice("hubitat", "Generic Component Switch", lightDni(),
-                   [name: "${device.displayName} Light", label: "${device.displayName} Light", isComponent: false])
+    if (getParent()) { getParent().ensureLight(device, lightType()); return }
+    def c = getChildDevice(lightDni())
+    if (c && c.typeName == lightType()) return
+    String label = c?.label ?: "${device.displayName} Light"
+    if (c) { log.info "Replacing '${label}' with a ${lightType()}"; deleteChildDevice(lightDni()) }
+    addChildDevice("hubitat", lightType(), lightDni(), [name: label, label: label, isComponent: false])
 }

@@ -17,6 +17,7 @@ The driver never relies on a guess. It sends sequences of the fan's **real remot
 | Light on | Tap Dim Up (turns the light on at its last brightness) |
 | Light off | Tap Dim Up, then Light toggle |
 | Dim up / down | Tap once, or hold for *N* seconds |
+| Light brightness % | Hold Dim Up/Down for a time proportional to the change (estimated, see below) |
 
 After each sequence, the driver also updates Bond's own record of the fan, so the Bond app agrees with Hubitat.
 
@@ -32,7 +33,7 @@ For those toggle-only cases, the driver also has **Fix fan state** and **Fix lig
 
 - Standard Hubitat **Fan Controller**: `on`/`off`, `setSpeed` (low … high), `cycleSpeed`, and `setLevel` (percent mapped onto the fan's speeds).
 - **Fan Speed Up / Fan Speed Down** (one step, like the remote) and **Set Fan Speed** (an exact speed number, e.g. 3 on a 6-speed fan).
-- The fan's light becomes a separate **child switch**, so voice assistants see a fan and a light.
+- The fan's light becomes a separate device: a **dimmer** if the remote has Dim Up and Dim Down, otherwise a **switch**. Voice assistants see a fan and a light, and can brighten or dim a dimmable light.
 - **Works with Google Home and Alexa** through Hubitat's built-in integrations, which see the fan and its light as normal devices.
 - **Local only:** the driver talks straight to the Bond Bridge's local API on your network. No cloud, no Bond integration app.
 - **Optional periodic sync:** the driver reads Bond's state on a schedule (every 1, 5 or 15 minutes, or never). That picks up changes Bond detects, such as when it hears the physical remote, on bridges that support it.
@@ -79,7 +80,7 @@ Percentages (`setLevel`) map onto every speed, e.g. 50 % on a 6-speed fan = spee
 ## Limitations
 
 - **Toggle-only lights** (no Dim Up on the remote) can't be forced on or off. The driver tracks their state, and the Fix commands let you correct it.
-- **Brightness is only relative.** The driver can step it up or down, but it doesn't know the actual level, so the light is exposed as on/off and not as a dimmer.
+- **Brightness is an estimate.** On remotes with Dim Up and Dim Down, the light is a dimmer. When you set a level, the driver holds Dim Up/Down for a time proportional to the change, based on the *Seconds of Dim Up/Down from dimmest to brightest* setting (default 8). The fan never reports brightness, so the estimate drifts, especially after the wall remote is used. Setting 100 % or 1 % runs the light to the end of its range and resets the estimate.
 - **Sequences take a few seconds.** For example, turning off a 6-speed fan is 7 presses. Commands on the same device are queued and run one at a time.
 
 ## License
